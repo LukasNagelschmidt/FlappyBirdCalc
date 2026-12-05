@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Taschenrechner</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:#e9eaed; color:#fff; font-family:Arial,Helvetica,sans-serif; }
+  .app { width:min(100%,360px); }
+  .brand { display:none; }
+  .calculator { background:#171717; border-radius:34px; padding:22px 18px 20px; box-shadow:0 18px 45px #0003; }
+  .screen { min-height:150px; display:flex; flex-direction:column; justify-content:flex-end; align-items:flex-end; padding:12px 8px 24px; overflow:hidden; }
+  #expression { width:100%; text-align:right; color:#999; font-size:17px; min-height:27px; overflow-wrap:anywhere; }
+  #display { width:100%; text-align:right; font-size:clamp(44px,12vw,62px); font-weight:300; letter-spacing:-.04em; overflow-wrap:anywhere; color:#fff; }
+  .keys { display:grid; grid-template-columns:repeat(4,1fr); gap:11px; }
+  button { border:0; border-radius:50%; aspect-ratio:1; min-height:0; color:#fff; background:#333; font:400 25px Arial,Helvetica,sans-serif; cursor:pointer; transition:filter .12s,transform .08s; }
+  button:hover { filter:brightness(1.2) } button:active { transform:scale(.94); filter:brightness(1.35); }
+  .function { background:#a5a5a5; color:#171717; }
+  .operator { background:#ff9f0a; color:white; font-size:29px; }
+  .equals { background:#ff9f0a; color:white; }
+  .zero { grid-column:span 2; aspect-ratio:auto; border-radius:999px; text-align:left; padding-left:29px; }
+  #gameScreen { display:none; }
+  .game-card { width:min(100%,520px); background:#171717; border:1px solid #333; border-radius:24px; padding:18px; box-shadow:0 24px 70px #0005; text-align:center; }
+  .game-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:12px; }
+  .game-head h1 { font-size:19px; margin:0; }
+  .game-head button, .game-actions button { min-height:42px; aspect-ratio:auto; padding:0 14px; font-size:14px; border-radius:12px; }
+  canvas { display:block; width:100%; height:auto; border-radius:16px; background:#8ed8f5; touch-action:manipulation; }
+  .game-info { color:#bbb; font-size:13px; margin:12px 0 0; line-height:1.5; }
+  .game-actions { display:flex; justify-content:center; gap:10px; margin-top:12px; }
+  .game-actions .equals { min-width:140px; }
+  @media(max-width:420px) { body{padding:14px} .calculator{padding:18px 15px} .keys{gap:9px} }
+</style>
+</head>
+<body>
+<main class="app" id="calculatorScreen">
+  <div class="brand"><span>◈ Rechner</span><span>Mini Edition</span></div>
+  <section class="calculator" aria-label="Taschenrechner">
+    <div class="screen">
+      <div id="expression" aria-live="polite"> </div>
+      <div id="display">0</div>
+    </div>
+    <div class="keys">
+      <button class="function" data-action="clear">AC</button>
+      <button class="function" data-action="sign">+/−</button>
+      <button class="function" data-action="percent">%</button>
+      <button class="operator" data-value="÷">÷</button>
+      <button data-value="7">7</button><button data-value="8">8</button><button data-value="9">9</button><button class="operator" data-value="×">×</button>
+      <button data-value="4">4</button><button data-value="5">5</button><button data-value="6">6</button><button class="operator" data-value="-">−</button>
+      <button data-value="1">1</button><button data-value="2">2</button><button data-value="3">3</button><button class="operator" data-value="+">+</button>
+      <button class="zero" data-value="0">0</button><button data-value=".">.</button><button class="equals" data-action="equals">=</button>
+    </div>
+  </section>
+</main>
+
+<section id="gameScreen" class="game-card">
+  <div class="game-head"><h1>🐤 Flappy Bird</h1><button class="function" id="backButton">← Rechner</button></div>
+  <canvas id="game" width="480" height="600" aria-label="Flappy Bird Spiel"></canvas>
+  <p class="game-info" id="gameMessage">Tippe, klicke oder drücke die Leertaste, um zu fliegen.</p>
+  <div class="game-actions"><button class="equals" id="startButton">Spiel starten</button></div>
+</section>
+<script>
+(() => {
+  const calc = document.getElementById('calculatorScreen');
+  const gameScreen = document.getElementById('gameScreen');
+  const display = document.getElementById('display');
+  const expression = document.getElementById('expression');
+  let input = '';
+
+  function calculate(source) {
+    const s = source.replace(/×/g,'*').replace(/÷/g,'/');
+    let i = 0;
+    function spaces(){ while (/\s/.test(s[i] || '') && i < s.length) i++; }
+    function factor() {
+      spaces();
+      if (s[i] === '+') { i++; return factor(); }
+      if (s[i] === '-') { i++; return -factor(); }
+      if (s[i] === '(') { i++; const v = sum(); spaces(); if (s[i++] !== ')') throw Error(); return v; }
+      const start = i;
+      while (/[0-9.]/.test(s[i] || '') && i < s.length) i++;
+      if (start === i) throw Error();
+      const raw = s.slice(start,i);
+      if ((raw.match(/\./g)||[]).length > 1) throw Error();
+      const n = Number(raw); if (!Number.isFinite(n)) throw Error(); return n;
+    }
+    function product() {
+      let v = factor(); spaces();
+      while (s[i] === '*' || s[i] === '/') {
+        const op = s[i++], rhs = factor();
+        v = op === '*' ? v * rhs : v / rhs;
+      }
+      return v;
+    }
+    function sum() {
+      let v = product(); spaces();
+      while (s[i] === '+' || s[i] === '-') {
+        const op = s[i++], rhs = product();
+        v = op === '+' ? v + rhs : v - rhs;
+      }
+      return v;
+    }
+    const result = sum(); spaces();
+    if (i !== s.length || !Number.isFinite(result)) throw Error();
+    return result;
+  }
+
+  function showGame() {
+    calc.style.display = 'none';
+    gameScreen.style.display = 'block';
+    resetGame();
+  }
+  function update() { display.textContent = input || '0'; }
+  function equals() {
+    if (!input) return;
+    if (input.replace(/\s/g,'') === '13+26×39' || input.replace(/\s/g,'') === '13+26*39') {
+      expression.textContent = input + ' =';
+      showGame();
+      return;
+    }
+    try {
+      const result = calculate(input);
+      expression.textContent = input + ' =';
+      input = String(Number(result.toPrecision(12)));
+      update();
+    } catch { display.textContent = 'Fehler'; }
+  }
+  document.querySelectorAll('[data-value],[data-action]').forEach(btn => btn.addEventListener('click', () => {
+    const action = btn.dataset.action;
+    if (action === 'clear') { input = ''; expression.textContent = ''; update(); }
+    else if (action === 'delete') { input = input.slice(0,-1); update(); }
+    else if (action === 'sign') { if (input) { try { input = String(-calculate(input)); } catch {} update(); } }
+    else if (action === 'percent') { if (input) { try { input = String(calculate(input) / 100); } catch {} update(); } }
+    else if (action === 'equals') equals();
+    else { if (input.length < 36) input += btn.dataset.value; update(); }
+  }));
+  document.addEventListener('keydown', e => {
+    if (calc.style.display === 'none') return;
+    if (/^[0-9.+\-*/()]$/.test(e.key)) { input += e.key === '*' ? '×' : e.key === '/' ? '÷' : e.key; update(); }
+    else if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); equals(); }
+    else if (e.key === 'Backspace') { input = input.slice(0,-1); update(); }
+    else if (e.key === 'Escape') { input = ''; expression.textContent = ''; update(); }
+  });
+
+  // Flappy-style mini game
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const message = document.getElementById('gameMessage');
+  const W = canvas.width, H = canvas.height;
+  let bird, pipes, score, running, gameOver, frame, raf;
+  function resetGame() {
+    cancelAnimationFrame(raf);
+    bird = {x:115,y:270,vy:0,r:15}; pipes=[]; score=0; running=false; gameOver=false; frame=0;
+    message.textContent = 'Tippe, klicke oder drücke die Leertaste, um zu fliegen.';
+    document.getElementById('startButton').textContent = 'Spiel starten';
+    draw();
+  }
+  function start() {
+    if (gameOver) resetGame();
+    if (!running) { running=true; gameOver=false; message.textContent=''; document.getElementById('startButton').textContent='Neu starten'; loop(); }
+    flap();
+  }
+  function flap() { if (!running) { start(); return; } bird.vy=-5.8; }
+  function endGame() { running=false; gameOver=true; message.textContent='Game Over! Punktzahl: '+score+'. Tippe auf „Neu starten“.'; document.getElementById('startButton').textContent='Neu starten'; }
+  function addPipe() { const gap=158, top=65+Math.random()*245; pipes.push({x:W+10,top,gap,passed:false}); }
+  function draw() {
+    const sky=ctx.createLinearGradient(0,0,0,H); sky.addColorStop(0,'#83d8f4'); sky.addColorStop(1,'#d7f4ff'); ctx.fillStyle=sky; ctx.fillRect(0,0,W,H);
+    // soft clouds
+    ctx.fillStyle='#ffffffaa'; [[65,95],[320,145],[210,55]].forEach(([x,y])=>{ctx.beginPath();ctx.arc(x,y,20,0,7);ctx.arc(x+22,y-8,25,0,7);ctx.arc(x+47,y,18,0,7);ctx.fill();});
+    // distant hills
+    ctx.fillStyle='#a5df9a'; ctx.beginPath(); ctx.moveTo(0,H-55); for(let x=0;x<=W;x+=40)ctx.lineTo(x,H-55-Math.sin(x/55)*18); ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
+    pipes.forEach(p=>{ctx.fillStyle='#36ad58';ctx.fillRect(p.x,0,62,p.top);ctx.fillRect(p.x-5,p.top-18,72,18);ctx.fillRect(p.x,p.top+p.gap,62,H-(p.top+p.gap));ctx.fillRect(p.x-5,p.top+p.gap,72,18);ctx.fillStyle='#70d77b';ctx.fillRect(p.x+8,0,8,p.top-18);ctx.fillRect(p.x+8,p.top+p.gap+18,8,H);});
+    // ground
+    ctx.fillStyle='#d5b66b';ctx.fillRect(0,H-28,W,28);ctx.fillStyle='#83c95b';ctx.fillRect(0,H-32,W,7);
+    // bird
+    ctx.save();ctx.translate(bird.x,bird.y);ctx.rotate(Math.max(-.45,Math.min(.8,bird.vy*.07)));
+    ctx.fillStyle='#ffd447';ctx.beginPath();ctx.arc(0,0,bird.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(6,-6,5,0,7);ctx.fill();ctx.fillStyle='#25314b';ctx.beginPath();ctx.arc(8,-6,2,0,7);ctx.fill();ctx.fillStyle='#f28a36';ctx.beginPath();ctx.moveTo(12,1);ctx.lineTo(25,5);ctx.lineTo(12,9);ctx.fill();ctx.fillStyle='#f6b72d';ctx.beginPath();ctx.ellipse(-5,5,9,5,-.4,0,7);ctx.fill();ctx.restore();
+    ctx.fillStyle='#fff';ctx.font='bold 34px system-ui';ctx.textAlign='center';ctx.fillText(String(score),W/2,55);
+    if(!running&&!gameOver){ctx.fillStyle='#17324b';ctx.font='bold 20px system-ui';ctx.fillText('Bereit?',W/2, H/2+85);}
+  }
+  function loop() {
+    if(!running)return;
+    frame++; bird.vy+=.34; bird.y+=bird.vy;
+    if(frame%92===1)addPipe();
+    pipes.forEach(p=>{p.x-=2.7;if(!p.passed&&p.x+62<bird.x){p.passed=true;score++;}});
+    pipes=pipes.filter(p=>p.x>-80);
+    if(bird.y+bird.r>H-32||bird.y-bird.r<0)endGame();
+    for(const p of pipes){if(bird.x+bird.r>p.x&&bird.x-bird.r<p.x+62&&(bird.y-bird.r<p.top||bird.y+bird.r>p.top+p.gap))endGame();}
+    draw(); if(running)raf=requestAnimationFrame(loop);
+  }
+  canvas.addEventListener('pointerdown', e=>{e.preventDefault();flap();});
+  document.getElementById('startButton').addEventListener('click',()=>{if(gameOver)resetGame();start();});
+  document.getElementById('backButton').addEventListener('click',()=>{cancelAnimationFrame(raf);gameScreen.style.display='none';calc.style.display='block';input='';expression.textContent='';update();});
+  document.addEventListener('keydown',e=>{if(gameScreen.style.display==='block'&&(e.code==='Space'||e.key==='ArrowUp')){e.preventDefault();flap();}});
+  resetGame();
+})();
+</script>
+</body>
+</html>
